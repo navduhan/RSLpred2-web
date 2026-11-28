@@ -91,8 +91,8 @@ function execSbatchAndWait(client: Client, command: string) {
           stream.destroy();
           finishReject(
             clusterJobId
-              ? `Timed out waiting for SLURM job ${clusterJobId}; the job may still be running, so local fallback was not started.`
-              : 'Timed out after sending the SLURM submission; job state is uncertain, so local fallback was not started.',
+              ? `Timed out waiting for remote execution (${clusterJobId}); the analysis may still be running.`
+              : 'Timed out waiting for prediction job acknowledgement.',
             false,
           );
         }, PREDICTION_CONFIG.timeoutMs);
@@ -104,8 +104,8 @@ function execSbatchAndWait(client: Client, command: string) {
         const clusterJobId = getJobId();
         finishReject(
           clusterJobId
-            ? `Lost the SSH command channel while waiting for SLURM job ${clusterJobId}: ${streamError.message}`
-            : `Lost the SSH command channel after submission was sent: ${streamError.message}`,
+            ? `Lost the remote execution connection while waiting for job ${clusterJobId}: ${streamError.message}`
+            : `Lost the remote execution connection after submission: ${streamError.message}`,
           false,
         );
       });
@@ -115,15 +115,15 @@ function execSbatchAndWait(client: Client, command: string) {
         if (timeout) clearTimeout(timeout);
         const clusterJobId = getJobId();
         if (typeof code !== 'number') {
-          return reject(new ClusterExecutionError('The SSH command channel closed without a SLURM exit code; local fallback was not started.', false));
+          return reject(new ClusterExecutionError('The remote execution channel closed unexpectedly before completion.', false));
         }
         if (code !== 0) {
           return reject(new ClusterExecutionError(
-            `${clusterJobId ? `SLURM job ${clusterJobId}` : 'sbatch'} failed with exit code ${code}${stderr.trim() ? `: ${stderr.trim()}` : '.'}`,
+            `Prediction job${clusterJobId ? ` ${clusterJobId}` : ''} failed with exit code ${code}${stderr.trim() ? `: ${stderr.trim()}` : '.'}`,
             true,
           ));
         }
-        if (!clusterJobId) return reject(new ClusterExecutionError('sbatch completed but did not return a parsable job ID.', false));
+        if (!clusterJobId) return reject(new ClusterExecutionError('Remote submission completed without returning a job identifier.', false));
         resolve({ clusterJobId, stderr: stderr.trim() });
       });
     });
@@ -152,7 +152,7 @@ function sftpList(sftp: SFTPWrapper, remotePath: string) {
 
 async function collectRemoteResults(sftp: SFTPWrapper, outputDir: string): Promise<PredictionResults> {
   const files = (await sftpList(sftp, outputDir)).filter((file) => RESULT_FILES.has(file)).sort();
-  if (!files.length) throw new Error('SLURM job completed without producing result files.');
+  if (!files.length) throw new Error('Prediction completed without producing result files.');
   const results: PredictionResults = {};
   for (const file of files) results[file] = parseTsv(await sftpRead(sftp, `${outputDir}/${file}`));
   return results;
@@ -184,7 +184,7 @@ async function runOnCluster(request: PredictionRequest): Promise<PredictionRun> 
       });
       return { clusterJobId, executionMode: 'slurm', results };
     } catch (error: unknown) {
-      throw new ClusterExecutionError(`SLURM job ${clusterJobId} completed but its results could not be retrieved: ${errorMessage(error)}`, false);
+      throw new ClusterExecutionError(`Prediction job ${clusterJobId} completed, but its output files could not be retrieved: ${errorMessage(error)}`, false);
     }
   } finally {
     sftp?.end();
@@ -221,11 +221,11 @@ export async function executePrediction(request: PredictionRequest): Promise<Pre
   } catch (remoteFailure: unknown) {
     const remoteError = errorMessage(remoteFailure).replace(/[.\s]+$/, '');
     if (remoteFailure instanceof ClusterExecutionError && !remoteFailure.fallbackSafe) throw remoteFailure;
-    if (!PREDICTION_CONFIG.local.enabled) throw new Error(`SLURM execution failed: ${remoteError}. Local fallback is disabled.`);
+    if (!PREDICTION_CONFIG.local.enabled) throw new Error(`Prediction execution failed: ${remoteError}.`);
     try {
       return await runLocal(request, remoteError);
     } catch (localFailure: unknown) {
-      throw new Error(`SLURM execution failed: ${remoteError}. Local fallback also failed: ${errorMessage(localFailure).replace(/[.\s]+$/, '')}.`);
+      throw new Error(`Prediction execution failed: ${remoteError}. Fallback execution also failed: ${errorMessage(localFailure).replace(/[.\s]+$/, '')}.`);
     }
   }
 }

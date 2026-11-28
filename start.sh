@@ -251,8 +251,15 @@ run_existing_deployment() {
                 printf 'Update mode requires a Git checkout.\n' >&2
                 exit 1
             fi
+            local before_pull after_pull
+            before_pull="$(git -C "${SCRIPT_DIR}" rev-parse HEAD)"
             printf 'Updating the repository with a fast-forward-only pull...\n'
             git -C "${SCRIPT_DIR}" pull --ff-only
+            after_pull="$(git -C "${SCRIPT_DIR}" rev-parse HEAD)"
+            if [[ "${before_pull}" != "${after_pull}" && "${RSLPRED2_START_REEXEC:-0}" != 1 ]]; then
+                export RSLPRED2_START_REEXEC=1
+                exec "${SCRIPT_DIR}/start.sh" --update
+            fi
             "${ENGINE}" compose --env-file deploy/docker.env "${COMPOSE_FILES[@]}" config >/dev/null
             if [[ "${ENGINE}" == podman ]]; then
                 build_podman_app

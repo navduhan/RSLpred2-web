@@ -154,7 +154,7 @@ export async function readPredictionJob(jobId: string, detectInterrupted = true)
     return updateRecord(jobId, {
       status: 'failed',
       message: 'The prediction worker restarted before the job completed.',
-      error: 'Job state became uncertain after a server restart. The cluster job was not duplicated automatically.',
+      error: 'Job state became uncertain after a server restart. Please submit the analysis again.',
     });
   }
   return record;

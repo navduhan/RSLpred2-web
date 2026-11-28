@@ -1,117 +1,193 @@
-import Image from 'next/image';
 import Link from 'next/link';
-import { withBasePath } from '@/lib/base-path';
-import { ArrowRight, ArrowUpRight, BookOpen, Download } from 'lucide-react';
+import { ArrowRight, ExternalLink } from 'lucide-react';
+import { CopyRslBibtexButton, RslpredTopPipelineSVG } from '@/components/RslpredVisuals';
 
-const hierarchy = [
-  ['01', 'Single vs dual', 'Primary routing'],
-  ['02', '10 classes', 'Single localization'],
-  ['03', '6 pairs', 'Dual localization'],
-  ['04', 'Membrane type', 'Single- or multi-pass'],
+const SINGLE_CLASSES = [
+  ['Plastid', 'Chloroplast stroma, thylakoid lumen, and grain amyloplast enzymes'],
+  ['Mitochondria', 'Respiratory chain complexes and tricarboxylic acid cycle enzymes'],
+  ['Cytoplasm', 'Soluble cytosolic metabolic enzymes and kinase cascades'],
+  ['Endoplasmic Reticulum', 'Cotranslational folding chaperones and lipid assembly'],
+  ['Golgi Apparatus', 'Cell-wall hemicellulose glycosyltransferases and sorting factors'],
+  ['Membrane', 'Plasma-membrane & endomembrane channels, RLKs, and transporters'],
+  ['Peroxisome', 'Photorespiratory glycolate oxidase and catalase matrix proteins'],
+  ['Vacuole', 'Seed protein storage vacuoles (PSVs) and tonoplast solutes'],
+  ['Secreted', 'Extracellular defense factors and seed allergenic proteins'],
+  ['Cell Wall / Cell', 'Structural cell-wall remodeling enzymes and apoplastic matrix'],
+];
+
+const DUAL_AND_MEMBRANE = [
+  ['Level III · Dual', 'Plastid & Mitochondria', 'Ambipresequence organellar tRNA & metabolic enzymes'],
+  ['Level III · Dual', 'Nucleus & Cytoplasm', 'Nucleocytoplasmic transcription factors & kinases'],
+  ['Level III · Dual', 'Cytoplasm & Membrane', 'Reversible lipid-anchored signaling proteins'],
+  ['Level III · Dual', 'ER & Membrane', 'Endomembrane–plasma membrane trafficking proteins'],
+  ['Level III · Dual', 'Golgi & Membrane', 'Secretory vesicle & plasma-membrane proteins'],
+  ['Level III · Dual', 'Membrane & Mitochondria', 'Outer/inner mitochondrial membrane complexes'],
+  ['Level IV · Topology', 'Single-Pass Membrane', 'Bitopic receptor kinases & Type II transferases'],
+  ['Level IV · Topology', 'Multi-Pass Membrane', 'Polytopic transporters & photosystem cores (PSBA)'],
 ];
 
 export default function Home() {
   return (
-    <div className="pb-16 pt-6 sm:pt-10">
-      <section className="relative min-h-[650px] overflow-hidden border border-[#d8e0e6] bg-[#f7f8f9]" aria-labelledby="hero-title">
-        <div className="relative z-10 flex min-h-[650px] w-full flex-col justify-center bg-gradient-to-r from-[#f7f8f9] via-[#f7f8f9]/95 to-[#f7f8f9]/35 px-7 py-14 sm:px-12 lg:w-[58%] lg:px-14">
-          <p className="mb-6 text-xs font-bold uppercase tracking-[0.16em] text-[#466b86]">Rice protein localization</p>
-          <h1 id="hero-title" className="max-w-xl font-sans text-5xl font-semibold leading-[1.02] tracking-[-0.04em] text-[#1e2a33] sm:text-6xl">
-            Predict subcellular localization of rice proteins.
+    <div className="space-y-9 pb-10">
+      {/* Single-Line Workbench Title & Primary Action Row */}
+      <div className="flex flex-col justify-between gap-4 border-b border-[var(--line-strong)] pb-4 sm:flex-row sm:items-center">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold tracking-tight text-[var(--ink)] sm:text-[1.65rem]">
+            RSLpred-2.0:{' '}
+            <span className="font-semibold text-[var(--ink-secondary)]">
+              <em>Oryza sativa</em> Subcellular Localization
+            </span>
           </h1>
-          <p className="mt-7 max-w-lg text-base leading-7 text-[#5d665f]">
-            RSLpred-2.0 uses rice-specific deep-learning models to predict protein subcellular localization through a four-level classification system.
+          <p className="mt-1 text-[15px] text-[var(--ink-secondary)]">
+            Rice proteome subcellular localization &amp; membrane topology server · Published in{' '}
+            <em>Rice</em> (2025) 18:58
           </p>
-          <div className="mt-9 flex flex-wrap gap-3">
-            <Link href="/prediction" className="inline-flex items-center gap-2 bg-[#234b6b] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#18384f]">
-              Run prediction <ArrowRight className="h-4 w-4" />
-            </Link>
-            <Link href="/download" className="inline-flex items-center gap-2 border border-[#bac6cf] bg-white px-5 py-3 text-sm font-bold text-[#27342b] transition hover:border-[#234b6b]">
-              <Download className="h-4 w-4" /> Download
-            </Link>
-          </div>
         </div>
 
-        <div className="pointer-events-none absolute inset-0">
-          <Image
-            src={withBasePath('/assets/images/rslpred2_hero.png')}
-            alt="Scientific montage of a rice plant, plant cell organelles, a membrane, and a protein structure"
-            fill
-            priority
-            sizes="(min-width: 1280px) 1216px, 100vw"
-            className="object-contain object-right-bottom"
-          />
+        <div className="shrink-0">
+          <Link href="/prediction" className="btn-primary">
+            <span>Predict Rice Sequences</span>
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </Link>
         </div>
+      </div>
+
+      {/* TOP OF PAGE: Full-Width Rounded Pipeline Architecture & Interactive 4-Level Schematic */}
+      <section aria-label="RSLpred-2.0 pipeline architecture">
+        <RslpredTopPipelineSVG />
       </section>
 
-      <section className="border-x border-b border-[#d8e0e6] bg-[#f1f3ef]" aria-label="Model summary">
-        <dl className="grid grid-cols-2 lg:grid-cols-4">
-          {[
-            ['8,000', 'TPC features'],
-            ['4', 'prediction levels'],
-            ['10', 'single classes'],
-            ['6', 'dual pairs'],
-          ].map(([value, label]) => (
-            <div key={label} className="border-b border-r border-[#d8e0e6] px-6 py-5 last:border-r-0 lg:border-b-0">
-              <dt className="text-[10px] font-bold uppercase tracking-[0.13em] text-[#6b756d]">{label}</dt>
-              <dd className="mt-1 font-sans text-3xl font-semibold text-[#1e2b22]">{value}</dd>
+      {/* BELOW PIPELINE: Asymmetric Two-Column Scientific Datasheet + Classification Reference */}
+      <div className="grid gap-8 lg:grid-cols-[350px_minmax(0,1fr)] lg:items-start">
+        {/* Left Rounded Technical Datasheet & Citation Rail */}
+        <aside className="space-y-5 lg:sticky lg:top-20">
+          <div className="rounded-xl border border-[var(--line-strong)] bg-white p-5">
+            <h2 className="sci-kicker">Model Datasheet</h2>
+            <dl className="mt-3 divide-y divide-[var(--line)] text-[14.5px]">
+              {[
+                ['Target Organism', 'Oryza sativa'],
+                ['Classifier Core', '2D-CNN (Conv2D + Pool2D)'],
+                ['Fast Descriptor', '20 × 20 DPCP (400)'],
+                ['Sensitive Descriptor', '2D Reshaped TPC (8,000)'],
+                ['Trained Checkpoints', '8 TFLite Models (4 × 2)'],
+                ['Single Destinations', '10 Rice Compartments'],
+                ['Dual Destinations', '6 Co-Localization Pairs'],
+                ['Membrane Topology', 'Single- vs. Multi-Pass'],
+                ['Web Batch Limit', '10,000 FASTA records'],
+              ].map(([k, v]) => (
+                <div key={k} className="flex justify-between gap-3 py-2.5">
+                  <dt className="font-medium text-[var(--ink-secondary)]">{k}</dt>
+                  <dd className="text-right font-bold text-[var(--ink)]">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-[var(--line-strong)] bg-white p-5">
+            <h2 className="sci-kicker">Primary Reference</h2>
+            <cite className="block not-italic text-[14.5px] leading-6 text-[var(--ink)]">
+              Duhan, N., &amp; Kaundal, R. (2025). RSLpred2: An Integrated Web Server for the
+              Annotation of Rice Proteome Subcellular Localization Using Deep Learning.{' '}
+              <em>Rice</em>, 18, 58.
+            </cite>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <a
+                href="https://doi.org/10.1186/s12284-025-00767-7"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-[14.5px] font-bold text-[var(--accent)] hover:underline"
+              >
+                <span>DOI: 10.1186/s12284-025-00767-7</span>
+                <ExternalLink className="h-4 w-4" aria-hidden="true" />
+              </a>
             </div>
-          ))}
-        </dl>
-      </section>
-
-      <section className="grid gap-12 border-b border-[#cfd5cf] py-20 lg:grid-cols-[0.8fr_1.2fr] lg:gap-20" aria-labelledby="hierarchy-title">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[0.15em] text-[#466b86]">Prediction architecture</p>
-          <h2 id="hierarchy-title" className="mt-4 max-w-md font-sans text-4xl font-semibold leading-tight tracking-[-0.03em] text-[#1e2a33] sm:text-5xl">Four-level localization framework</h2>
-          <p className="mt-5 max-w-md text-sm leading-6 text-[#657068]">The model narrows each sequence from broad localization behavior to the relevant cellular compartment or membrane topology.</p>
-        </div>
-
-        <ol className="border-t border-[#b9c5ce]">
-          {hierarchy.map(([level, label, detail]) => (
-            <li key={level} className="grid grid-cols-[54px_1fr] gap-3 border-b border-[#b9c5ce] py-5 sm:grid-cols-[64px_1fr_180px] sm:items-center">
-              <span className="font-mono text-xs font-bold text-[#466b86]">{level}</span>
-              <h3 className="text-base font-bold text-[#263642]">{label}</h3>
-              <p className="col-start-2 text-sm text-[#6b7882] sm:col-start-auto">{detail}</p>
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      <section className="py-20" aria-labelledby="workflow-title">
-        <div className="mb-7 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-[0.15em] text-[#466b86]">Method overview</p>
-            <h2 id="workflow-title" className="mt-3 font-sans text-4xl font-semibold tracking-[-0.03em] text-[#1e2a33]">RSLpred2 prediction workflow</h2>
+            <div className="pt-1">
+              <CopyRslBibtexButton />
+            </div>
           </div>
-          <Link href="/help" className="inline-flex items-center gap-1.5 text-sm font-bold text-[#315e7d] hover:underline">Read the guide <ArrowUpRight className="h-4 w-4" /></Link>
-        </div>
-        <figure className="border border-[#d3dce3] bg-white p-3 sm:p-5">
-          <Image
-            src={withBasePath('/assets/images/rslpred2_workflow_acd.png')}
-            alt="RSLpred-2.0 workflow from rice protein sequence through tripeptide composition, convolutional neural networks, and four localization levels"
-            width={1608}
-            height={978}
-            sizes="(min-width: 1280px) 1170px, calc(100vw - 48px)"
-            className="mx-auto h-auto w-full object-contain lg:max-h-[620px] lg:w-auto"
-          />
-          <figcaption className="flex flex-col gap-1 border-t border-[#e0e4df] px-1 pt-4 text-xs text-[#6b7882] sm:flex-row sm:justify-between">
-            <span>RSLpred-2.0 four-level protein subcellular localization workflow.</span>
-            <span>TPC · 8,000 features · CNN</span>
-          </figcaption>
-        </figure>
-      </section>
+        </aside>
 
-      <section className="grid border-y border-[#b9c5ce] py-10 lg:grid-cols-[230px_1fr] lg:gap-12" aria-labelledby="citation-title">
-        <div className="flex items-start gap-3">
-          <span className="grid h-9 w-9 shrink-0 place-items-center bg-[#e1e8e0] text-[#315e7d]"><BookOpen className="h-4 w-4" /></span>
-          <div><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#466b86]">Publication</p><h2 id="citation-title" className="mt-1 font-bold text-[#263642]">Please cite RSLpred2</h2></div>
+        {/* Right Main Column: Monocot Rationale & Rounded Classification Tables */}
+        <div className="min-w-0 space-y-8">
+          <section
+            aria-labelledby="rationale-heading"
+            className="space-y-3 rounded-xl border border-[var(--line-strong)] bg-white p-6"
+          >
+            <h2 id="rationale-heading" className="text-xl font-bold text-[var(--ink)]">
+              Species-specific modeling for rice functional genomics
+            </h2>
+            <p className="text-base leading-7 text-[var(--ink)]">
+              Cereal proteomes exhibit GC-rich coding bias and distinctive N-terminal chloroplast
+              and amyloplast transit peptides that diverge substantially from dicot and non-plant
+              reference sets. RSLpred-2.0 transforms each <em>Oryza sativa</em> protein sequence
+              into a two-dimensional dipeptide (<code>20 × 20</code> DPCP) or tripeptide (
+              <code>8,000</code>-element reshaped 2D TPC) array, enabling spatial{' '}
+              <code>Conv2D</code> filters and <code>MaxPooling2D</code> layers to capture coupled
+              residue-pair neighborhoods across four linked classification tiers.
+            </p>
+          </section>
+
+          <section aria-labelledby="single-table-heading" className="space-y-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+              <h3 id="single-table-heading" className="text-lg font-bold text-[var(--ink)]">
+                Table 1 · Level II Single-Organelle Destinations (10 Classes)
+              </h3>
+              <span className="font-mono text-sm font-semibold text-[var(--ink-secondary)]">
+                Checkpoint: single_all_class
+              </span>
+            </div>
+            <div className="sci-table-wrap">
+              <table className="sci-table">
+                <thead>
+                  <tr>
+                    <th className="w-56">Rice Compartment</th>
+                    <th>Subcellular Role &amp; Representative Proteome Context</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {SINGLE_CLASSES.map(([comp, role]) => (
+                    <tr key={comp}>
+                      <td className="font-bold text-[var(--ink)]">{comp}</td>
+                      <td>{role}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section aria-labelledby="dual-table-heading" className="space-y-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+              <h3 id="dual-table-heading" className="text-lg font-bold text-[var(--ink)]">
+                Table 2 · Level III Dual-Localization Pairs (6) &amp; Level IV Membrane Pass (2)
+              </h3>
+              <span className="font-mono text-sm font-semibold text-[var(--ink-secondary)]">
+                Checkpoints: dual_all_class · membrane_pass
+              </span>
+            </div>
+            <div className="sci-table-wrap">
+              <table className="sci-table">
+                <thead>
+                  <tr>
+                    <th className="w-40">Hierarchy Tier</th>
+                    <th className="w-52">Classification Label</th>
+                    <th>Biological Scope</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {DUAL_AND_MEMBRANE.map(([tier, label, desc]) => (
+                    <tr key={label}>
+                      <td className="font-mono text-sm font-bold text-[var(--harvest)]">{tier}</td>
+                      <td className="font-bold text-[var(--ink)]">{label}</td>
+                      <td>{desc}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
-        <div className="mt-6 border-t border-[#d4d9d4] pt-6 lg:mt-0 lg:border-l lg:border-t-0 lg:pl-12 lg:pt-0">
-          <cite className="block max-w-3xl text-sm font-semibold leading-6 text-[#4e5851] not-italic">Duhan, N., &amp; Kaundal, R. (2025). RSLpred2: An Integrated Web Server for the Annotation of Rice Proteome Subcellular Localization Using Deep Learning. <em>Rice, 18</em>, 58.</cite>
-          <a href="https://doi.org/10.1186/s12284-025-00767-7" target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex items-center gap-1.5 text-sm font-bold text-[#315e7d] hover:underline">DOI: 10.1186/s12284-025-00767-7 <ArrowUpRight className="h-4 w-4" /></a>
-        </div>
-      </section>
+      </div>
     </div>
   );
 }

@@ -15,6 +15,7 @@
 
 # next.js
 /.next/
+/.next-dev/
 /out/
 
 # production
@@ -45,6 +46,7 @@ yarn-error.log*
 
 # retain only the production workflow and institutional marks
 /public/assets/images/*
+!/public/assets/images/rslpred2_workflow.svg
 !/public/assets/images/rslpred2_hero.png
 !/public/assets/images/rslpred2_workflow_acd.png
 !/public/assets/images/lab_logo_red.png

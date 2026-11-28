@@ -1,8 +1,24 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Bookmark, BookOpen, Check, CheckCircle2, ClipboardPaste, Copy, Database, ExternalLink, FileUp, Info, X, Loader2, Play, RefreshCw, Upload, Zap, Layers } from 'lucide-react';
+import {
+  AlertCircle,
+  Bookmark,
+  Check,
+  CheckCircle2,
+  ClipboardPaste,
+  Copy,
+  Database,
+  ExternalLink,
+  FileUp,
+  FlaskConical,
+  HelpCircle,
+  Loader2,
+  Play,
+  RotateCcw,
+  Upload,
+} from 'lucide-react';
 import TurnstileWidget from '@/components/TurnstileWidget';
 import { withBasePath } from '@/lib/base-path';
 import { buildJobBookmark } from '@/lib/job-bookmark';
@@ -32,6 +48,43 @@ NFMIVFQAEHNILMHPFHMLGVAGVFGGSLFSAMHGSLVTSSLIRETTENESANEGYRFG
 QEEETYNIVAAHGYFGRLIFQYASFNNSRSLHFFLAAWPVVGIWFTALGISTMAFNLNGF
 NFNQSVVDSQGRVINTWADIINRANLGMEVMHERNAHNFPLDLAALEVPSLNG`;
 
+type PredictionLevel = 'level1' | 'level2' | 'level3' | 'level4';
+
+const LEVEL_OPTIONS: {
+  value: PredictionLevel;
+  title: string;
+  scopeBadge: string;
+  description: string;
+}[] = [
+  {
+    value: 'level1',
+    title: 'Level I only · Single vs. Dual Routing',
+    scopeBadge: 'Tier I',
+    description: 'Classifies query rice sequences into single or dual organelle localization.',
+  },
+  {
+    value: 'level2',
+    title: 'Up through Level II · 10 Single Rice Compartments',
+    scopeBadge: 'Tiers I–II',
+    description:
+      'Assigns single-localized proteins across Plastid, Mitochondria, Cytoplasm, ER, Golgi, Membrane, Peroxisome, Vacuole, Secreted, and Cell Wall.',
+  },
+  {
+    value: 'level3',
+    title: 'Up through Level III · 6 Dual-Localization Pairs',
+    scopeBadge: 'Tiers I–III',
+    description:
+      'Adds dual-compartment resolution across Plastid & Mitochondria, Nucleus & Cytoplasm, Cytoplasm & Membrane, ER & Membrane, Golgi & Membrane, and Membrane & Mitochondria.',
+  },
+  {
+    value: 'level4',
+    title: 'Complete Hierarchy (Levels I–IV) · Membrane Topology',
+    scopeBadge: 'Tiers I–IV',
+    description:
+      'Executes all four tiers including Single-Pass vs. Multi-Pass transmembrane classification.',
+  },
+];
+
 const getErrorMessage = (error: unknown) =>
   error instanceof Error ? error.message : 'An unexpected error occurred.';
 
@@ -51,16 +104,24 @@ async function readPredictionResponse(response: Response) {
     return JSON.parse(raw) as PredictionJobResponse;
   } catch {
     const status = `${response.status} ${response.statusText}`.trim();
-    throw new Error(`The prediction service returned an unexpected response (${status}). Please contact the server administrator.`);
+    throw new Error(
+      `The prediction service returned an unexpected response (${status}). Please contact the server administrator.`,
+    );
   }
 }
 
 const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
-async function pollPredictionJob(jobId: string, jobToken: string, onUpdate: (message: string) => void, isCancelled: () => boolean) {
+async function pollPredictionJob(
+  jobId: string,
+  jobToken: string,
+  onUpdate: (message: string) => void,
+  isCancelled: () => boolean,
+) {
   while (!isCancelled()) {
     const response = await fetch(withBasePath(`/api/predict?jobId=${encodeURIComponent(jobId)}`), {
-      cache: 'no-store', headers: { 'X-RSLpred2-Job-Token': jobToken },
+      cache: 'no-store',
+      headers: { 'X-RSLpred2-Job-Token': jobToken },
     });
     const job = await readPredictionResponse(response);
     if (!response.ok) throw new Error(job.error || 'Unable to read prediction status.');
@@ -71,37 +132,59 @@ async function pollPredictionJob(jobId: string, jobToken: string, onUpdate: (mes
   return null;
 }
 
+function attachLightDismissFallback(dialog: HTMLDialogElement | null) {
+  if (!dialog || typeof HTMLDialogElement === 'undefined') return () => {};
+  if ('closedBy' in HTMLDialogElement.prototype) return () => {};
+
+  const handleClick = (event: MouseEvent) => {
+    if (event.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    const isInside =
+      rect.top <= event.clientY &&
+      event.clientY <= rect.top + rect.height &&
+      rect.left <= event.clientX &&
+      event.clientX <= rect.left + rect.width;
+    if (!isInside) dialog.close();
+  };
+
+  dialog.addEventListener('click', handleClick);
+  return () => dialog.removeEventListener('click', handleClick);
+}
+
 export default function PredictionPage() {
-  const [inputMode, setInputMode] = useState<'accession' | 'upload' | 'paste'>('paste');
-
-  // Accession Tab & Input
-  const [accType, setAccType] = useState<'ncbi' | 'uniprot'>('ncbi');
+  const [inputMode, setInputMode] = useState<'paste' | 'upload' | 'accession'>('paste');
+  const [accType, setAccType] = useState<'ncbi' | 'uniprot'>('uniprot');
   const [accession, setAccession] = useState('');
-
-  // Sequence Textarea
   const [textareaSeq, setTextareaSeq] = useState('');
   const [fileName, setFileName] = useState('');
 
-  // Deepest prediction level to run
-  const [predictionLevel, setPredictionLevel] = useState<'level1' | 'level2' | 'level3' | 'level4'>('level2');
-
-  // Strategy Model Radio (fast vs sensitive)
+  const [predictionLevel, setPredictionLevel] = useState<PredictionLevel>('level4');
   const [predMethod, setPredMethod] = useState<'fast' | 'sensitive'>('fast');
 
-  // Modals
-  const [showLevelModal, setShowLevelModal] = useState(false);
-  const [showStrategyModal, setShowStrategyModal] = useState(false);
-  const [errorModalText, setErrorModalText] = useState('');
-
-  // Processing state
+  const [errorText, setErrorText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [jobStatusText, setJobStatusText] = useState('Submitting the job…');
   const [fetchingAcc, setFetchingAcc] = useState(false);
+  const [turnstileRequired, setTurnstileRequired] = useState(Boolean(TURNSTILE_SITE_KEY));
   const [turnstileToken, setTurnstileToken] = useState('');
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [jobReceipt, setJobReceipt] = useState<{ jobId: string; url: string } | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
+
+  const levelDialogRef = useRef<HTMLDialogElement>(null);
+  const strategyDialogRef = useRef<HTMLDialogElement>(null);
+  const errorAlertRef = useRef<HTMLDivElement>(null);
+
   const sequenceCount = (textareaSeq.match(/^>/gm) || []).length;
+
+  useEffect(() => {
+    const cleanLevel = attachLightDismissFallback(levelDialogRef.current);
+    const cleanStrategy = attachLightDismissFallback(strategyDialogRef.current);
+    return () => {
+      cleanLevel();
+      cleanStrategy();
+    };
+  }, []);
 
   useEffect(() => {
     const storedJob = localStorage.getItem('rslpred2_active_job');
@@ -109,7 +192,9 @@ export default function PredictionPage() {
     let activeJob: { jobId: string; jobToken: string };
     try {
       activeJob = JSON.parse(storedJob) as { jobId: string; jobToken: string };
-      if (!activeJob.jobId || !activeJob.jobToken || activeJob.jobId.includes('-')) throw new Error('Invalid stored job.');
+      if (!activeJob.jobId || !activeJob.jobToken || activeJob.jobId.includes('-')) {
+        throw new Error('Invalid stored job.');
+      }
     } catch {
       localStorage.removeItem('rslpred2_active_job');
       return;
@@ -131,7 +216,7 @@ export default function PredictionPage() {
         .catch((error: unknown) => {
           if (!cancelled) {
             setSubmitting(false);
-            setErrorModalText(getErrorMessage(error));
+            setErrorText(getErrorMessage(error));
           }
         });
     }, 0);
@@ -141,8 +226,16 @@ export default function PredictionPage() {
     };
   }, []);
 
+  const reportError = (msg: string) => {
+    setErrorText(msg);
+    requestAnimationFrame(() => {
+      errorAlertRef.current?.focus();
+    });
+  };
+
   const fetchAccessionsData = async (accString: string, db: 'ncbi' | 'uniprot') => {
     setFetchingAcc(true);
+    setErrorText('');
     try {
       const res = await fetch(withBasePath('/api/accession'), {
         method: 'POST',
@@ -155,7 +248,7 @@ export default function PredictionPage() {
       }
       setTextareaSeq(data.fasta);
     } catch (err: unknown) {
-      setErrorModalText(getErrorMessage(err));
+      reportError(getErrorMessage(err));
     } finally {
       setFetchingAcc(false);
     }
@@ -163,10 +256,18 @@ export default function PredictionPage() {
 
   const handleFetchAccessions = async () => {
     if (!accession.trim()) {
-      setErrorModalText('Please enter or upload accession ID(s).');
+      reportError('Please enter one or more NCBI or UniProt accession IDs.');
       return;
     }
     await fetchAccessionsData(accession, accType);
+  };
+
+  const loadDemoFasta = () => {
+    setInputMode('paste');
+    setTextareaSeq(DEMO_FASTA);
+    setAccession('');
+    setFileName('');
+    setErrorText('');
   };
 
   const loadDemoAccession = () => {
@@ -174,38 +275,39 @@ export default function PredictionPage() {
     setAccType('uniprot');
     setAccession(DEMO_ACCESSIONS);
     setTextareaSeq('');
+    setFileName('');
+    setErrorText('');
   };
 
-  // Upload handler supporting BOTH FASTA files and Accession List files (.txt, .csv, .tsv, .fasta)
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setFileName(file.name);
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        const text = (event.target?.result as string) || '';
-        const trimmed = text.trim();
-
-        if (trimmed.startsWith('>')) {
-          setTextareaSeq(trimmed);
-        } else {
-          const cleanedAccessions = trimmed
-            .split(/[\r\n,;\s]+/)
-            .map((item) => item.trim())
-            .filter((item) => item.length > 0)
-            .join(', ');
-
-          setAccession(cleanedAccessions);
-          if (cleanedAccessions) {
-            await fetchAccessionsData(cleanedAccessions, accType);
-          }
+    if (!file) return;
+    setFileName(file.name);
+    setErrorText('');
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+      const text = (event.target?.result as string) || '';
+      const trimmed = text.trim();
+      if (trimmed.startsWith('>')) {
+        setTextareaSeq(trimmed);
+      } else {
+        const cleanedAccessions = trimmed
+          .split(/[\r\n,;\s]+/)
+          .map((item) => item.trim())
+          .filter((item) => item.length > 0)
+          .join(', ');
+        setAccession(cleanedAccessions);
+        if (cleanedAccessions) {
+          await fetchAccessionsData(cleanedAccessions, accType);
         }
-      };
-      reader.readAsText(file);
-    }
+      }
+    };
+    reader.readAsText(file);
   };
 
-  const handleRunPrediction = async () => {
+  const handleRunPrediction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorText('');
     let seqToRun = textareaSeq;
 
     if (!seqToRun.trim() && accession.trim()) {
@@ -225,25 +327,25 @@ export default function PredictionPage() {
         }
       } catch (err: unknown) {
         setFetchingAcc(false);
-        setErrorModalText(getErrorMessage(err));
+        reportError(getErrorMessage(err));
         return;
       }
       setFetchingAcc(false);
     }
 
     if (!seqToRun.trim() || !seqToRun.includes('>')) {
-      setErrorModalText('Please enter valid FASTA sequence(s) starting with ">" or fetch valid Accession ID(s).');
+      reportError(
+        'Please paste valid protein FASTA sequence(s) starting with ">" or provide valid NCBI/UniProt accession IDs.',
+      );
       return;
     }
-    if (TURNSTILE_SITE_KEY && !turnstileToken) {
-      setErrorModalText('Please complete the anti-bot verification before submitting.');
+    if (turnstileRequired && !turnstileToken) {
+      reportError('Please complete the verification check before submitting.');
       return;
     }
-
-    const level = predictionLevel;
 
     setSubmitting(true);
-    setJobStatusText('Submitting the job…');
+    setJobStatusText('Submitting job to the prediction service…');
 
     try {
       const res = await fetch(withBasePath('/api/predict'), {
@@ -251,7 +353,7 @@ export default function PredictionPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sequence: seqToRun,
-          level,
+          level: predictionLevel,
           model: predMethod,
           turnstileToken,
         }),
@@ -266,18 +368,25 @@ export default function PredictionPage() {
       const bookmarkUrl = buildJobBookmark(activeJob);
       localStorage.setItem('rslpred2_active_job', JSON.stringify(activeJob));
       setJobReceipt({ jobId: data.jobId, url: bookmarkUrl });
-      setJobStatusText(data.message || 'Job accepted. Waiting for SLURM…');
-      const completedJob = await pollPredictionJob(data.jobId, data.jobToken, setJobStatusText, () => false);
+      setJobStatusText(data.message || 'Job accepted. Queued for execution…');
+      const completedJob = await pollPredictionJob(
+        data.jobId,
+        data.jobToken,
+        setJobStatusText,
+        () => false,
+      );
       if (!completedJob) return;
       localStorage.removeItem('rslpred2_active_job');
-      if (completedJob.status === 'failed') throw new Error(completedJob.error || 'Prediction failed.');
+      if (completedJob.status === 'failed') {
+        throw new Error(completedJob.error || 'Prediction failed.');
+      }
       localStorage.setItem('rslpred2_last_results', JSON.stringify(completedJob));
       window.location.assign(bookmarkUrl);
     } catch (err: unknown) {
       setSubmitting(false);
       setTurnstileToken('');
       setTurnstileResetKey((value) => value + 1);
-      setErrorModalText(getErrorMessage(err));
+      reportError(getErrorMessage(err));
     }
   };
 
@@ -286,43 +395,97 @@ export default function PredictionPage() {
     setAccession('');
     setTextareaSeq('');
     setFileName('');
-    setPredictionLevel('level2');
+    setPredictionLevel('level4');
     setPredMethod('fast');
+    setErrorText('');
     setTurnstileToken('');
     setJobReceipt(null);
     setLinkCopied(false);
   };
 
   return (
-    <div className="container mx-auto max-w-6xl space-y-10 py-8 sm:py-12">
-      <header className="mx-auto max-w-5xl text-center">
-        <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#8a6a3c]">RSLpred-2.0 analysis</p>
-        <h1 className="mt-4 text-4xl font-semibold tracking-[-0.035em] text-[#1e2a33] sm:text-5xl">Predict the subcellular localization of rice proteins</h1>
-        <p className="mx-auto mt-3 max-w-2xl text-sm leading-6 text-[#667581]">Submit protein sequences, choose the required localization depth, and run the rice-specific prediction models.</p>
-        <dl className="mx-auto mt-6 grid max-w-lg grid-cols-3 overflow-hidden rounded-xl border border-[#d1dbe2] bg-white text-center">
-            <div className="border-r border-[#d1dbe2] px-4 py-3"><dt className="text-[9px] font-bold uppercase tracking-[0.1em] text-[#7a8791]">Input</dt><dd className="mt-1 text-xs font-bold text-[#2c3943]">Protein FASTA</dd></div>
-            <div className="border-r border-[#d1dbe2] px-4 py-3"><dt className="text-[9px] font-bold uppercase tracking-[0.1em] text-[#7a8791]">Limit</dt><dd className="mt-1 text-xs font-bold text-[#2c3943]">10,000 records</dd></div>
-            <div className="px-4 py-3"><dt className="text-[9px] font-bold uppercase tracking-[0.1em] text-[#7a8791]">Retention</dt><dd className="mt-1 text-xs font-bold text-[#2c3943]">30 days</dd></div>
-        </dl>
+    <div className="mx-auto max-w-5xl space-y-10 pb-12">
+      {/* Compact Workbench Title Row */}
+      <header className="flex flex-col justify-between gap-3 border-b border-[var(--line-strong)] pb-5 sm:flex-row sm:items-center">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-[var(--ink)] sm:text-[1.65rem]">
+            Sequence Prediction Workspace
+          </h1>
+          <p className="mt-1 text-sm text-[var(--muted)]">
+            <em>Oryza sativa</em> subcellular localization · Up to 10,000 protein FASTA records ·
+            30-day private results retention
+          </p>
+        </div>
+        <Link href="/help" className="text-sm font-semibold text-[var(--cobalt)] hover:underline">
+          Input rules &amp; quotas →
+        </Link>
       </header>
 
-      <form onSubmit={(e) => e.preventDefault()}>
-        <div className="mx-auto max-w-5xl overflow-hidden rounded-[2rem] border border-[#cdd7df] bg-white shadow-[0_20px_55px_rgba(30,54,72,0.08)]">
-          {/* Left Column: Input Options (7 cols) */}
-          <section className="bg-white p-6 sm:p-8 lg:p-10" aria-labelledby="input-heading">
-            <div>
-              <p className="text-[10px] font-black uppercase tracking-[0.18em] text-[#234b6b]">Step 1</p>
-              <h2 id="input-heading" className="mt-1 text-2xl font-semibold text-[#1e2a33]">Choose the input method</h2>
-              <p className="mt-2 text-sm leading-6 text-slate-500">RSLpred2 accepts protein sequences from one source at a time.</p>
+      <form
+        onSubmit={handleRunPrediction}
+        aria-label="RSLpred-2.0 prediction configuration"
+        noValidate
+        className="space-y-12"
+      >
+        {/* Step 01: Rice Sequence Input */}
+        <section aria-labelledby="step1-heading" className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line-strong)] pb-3.5">
+            <div className="flex items-baseline gap-3">
+              <span className="font-mono text-base font-bold text-[var(--accent)]">01</span>
+              <h2 id="step1-heading" className="text-xl font-bold text-[var(--ink)]">
+                Rice protein sequence input
+              </h2>
             </div>
 
-            <div className="mt-6 grid gap-5 sm:grid-cols-[240px_1fr] sm:items-end">
-              <div><span className="mb-2 block text-xs font-bold text-[#2c3943]">Sequence type</span><div className="rounded-xl border border-[#c8d3dc] bg-[#fbfcfd] px-4 py-3 text-sm font-semibold text-[#263642]">Protein</div></div>
-            <div><span className="mb-2 block text-xs font-bold text-[#2c3943]">Input method</span><div className="grid grid-cols-3 gap-1 rounded-xl bg-[#eef1f3] p-1" role="tablist" aria-label="Protein input method">
+            {/* Prominent Sample Sequence Loader Toolbar */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button type="button" onClick={loadDemoFasta} className="btn-sample">
+                <FlaskConical className="h-4 w-4" aria-hidden="true" />
+                <span>Load Rice Example FASTA (3 Proteins)</span>
+              </button>
+              <button
+                type="button"
+                onClick={loadDemoAccession}
+                className="btn-outline py-2 px-3.5 text-sm"
+              >
+                <Database className="h-4 w-4" aria-hidden="true" />
+                <span>Sample Rice UniProt IDs</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Unmistakable 3-Option Interactive Input Source Selector */}
+          <div className="space-y-2.5">
+            <span
+              id="rsl-input-mode-label"
+              className="block text-base font-bold text-[var(--ink)]"
+            >
+              Choose sequence input method (select one):
+            </span>
+            <div
+              className="grid grid-cols-1 gap-3.5 sm:grid-cols-3"
+              role="tablist"
+              aria-labelledby="rsl-input-mode-label"
+            >
               {[
-                { id: 'paste' as const, label: 'Paste FASTA', icon: ClipboardPaste },
-                { id: 'upload' as const, label: 'Upload FASTA', icon: FileUp },
-                { id: 'accession' as const, label: 'Accessions', icon: Database },
+                {
+                  id: 'paste' as const,
+                  label: 'Paste FASTA',
+                  hint: 'FASTA sequences',
+                  icon: ClipboardPaste,
+                },
+                {
+                  id: 'upload' as const,
+                  label: 'Upload File',
+                  hint: '.fasta, .fa, .txt',
+                  icon: FileUp,
+                },
+                {
+                  id: 'accession' as const,
+                  label: 'Accession IDs',
+                  hint: 'UniProt or NCBI IDs',
+                  icon: Database,
+                },
               ].map((tab) => {
                 const Icon = tab.icon;
                 const selected = inputMode === tab.id;
@@ -332,424 +495,598 @@ export default function PredictionPage() {
                     type="button"
                     role="tab"
                     aria-selected={selected}
-                    onClick={() => setInputMode(tab.id)}
-                    className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs font-bold transition ${selected ? 'bg-white text-[#234b6b] shadow-sm' : 'text-[#687681] hover:text-[#1e2a33]'}`}
+                    onClick={() => {
+                      setInputMode(tab.id);
+                      setErrorText('');
+                    }}
+                    className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 text-left transition ${
+                      selected
+                        ? 'border-2 border-[var(--accent)] bg-[var(--accent-soft)] shadow-[0_2px_8px_rgba(37,92,52,0.10)]'
+                        : 'border-[var(--line-strong)] bg-white hover:border-[var(--accent)] hover:bg-[var(--surface-subtle)]'
+                    }`}
                   >
-                    <Icon className="h-4 w-4" />
-                    <span>{tab.label}</span>
+                    <span
+                      aria-hidden="true"
+                      className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
+                        selected
+                          ? 'border-[var(--accent)] bg-[var(--accent)]'
+                          : 'border-[#5a705e] bg-white'
+                      }`}
+                    >
+                      {selected && <span className="h-2 w-2 rounded-full bg-white" />}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-2 whitespace-nowrap text-base font-bold text-[var(--ink)]">
+                        <Icon
+                          className={`h-4 w-4 shrink-0 ${
+                            selected ? 'text-[var(--accent)]' : 'text-[var(--ink-secondary)]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span>{tab.label}</span>
+                      </span>
+                      <span className="mt-1 block text-sm leading-5 text-[var(--ink-secondary)]">
+                        {tab.hint}
+                      </span>
+                    </span>
                   </button>
                 );
               })}
             </div>
-            </div></div>
+          </div>
 
-            <div className="mt-8 border-t border-[#d8e0e6] pt-8">
-              <div className="mb-6 flex items-start justify-between gap-4"><div><p className="text-[10px] font-black uppercase tracking-[0.18em] text-[#8a6a3c]">Step 2</p><h2 className="mt-1 text-2xl font-semibold text-[#1e2a33]">Add sequence data</h2></div><button type="button" onClick={() => { setAccession(''); setTextareaSeq(''); setFileName(''); }} className="rounded-xl border border-[#c8d3dc] bg-white px-4 py-2.5 text-xs font-bold text-[#405565] hover:border-[#466b86]">Clear</button></div>
-            <div className="min-w-0">
-
-            {inputMode === 'accession' && (
-              <div className="space-y-4" role="tabpanel">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <label htmlFor="rsl-accessions" className="text-sm font-bold text-slate-800">Accession IDs</label>
-                    <p className="mt-1 text-xs text-slate-500">Separate multiple IDs with commas, spaces, or new lines.</p>
-                  </div>
-                  <div className="flex flex-col items-end gap-2 sm:flex-row sm:items-center">
-                    <button type="button" onClick={loadDemoAccession} className="text-[11px] font-bold text-[#234b6b] hover:underline">Load 3 rice accessions</button>
-                    <div className="flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-                    {(['ncbi', 'uniprot'] as const).map((db) => (
-                      <button
-                        key={db}
-                        type="button"
-                        onClick={() => setAccType(db)}
-                        className={`rounded-md px-3 py-1.5 text-[11px] font-bold transition ${accType === db ? 'bg-[#234b6b] text-white shadow-sm' : 'text-slate-500'}`}
-                      >
-                        {db === 'ncbi' ? 'NCBI' : 'UniProt'}
-                      </button>
-                    ))}
-                    </div>
-                  </div>
-                </div>
-                <textarea
-                  id="rsl-accessions"
-                  rows={4}
-                  value={accession}
-                  onChange={(e) => { setAccession(e.target.value); setTextareaSeq(''); }}
-                  placeholder="Q01883&#10;P0C510&#10;P0C432"
-                  className="form-input-rslpred w-full resize-y p-3 font-mono text-xs leading-6"
-                />
-                <div className="flex flex-col gap-3 rounded-xl border border-[#DDE7EA] bg-[#FCFAF4] p-4 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-xs leading-5 text-slate-600"><strong className="text-[#3c5d73]">Run prediction</strong> will fetch these sequences automatically. Preview is optional.</p>
+          {inputMode === 'paste' && (
+            <div className="space-y-2.5 pt-1" role="tabpanel">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <label htmlFor="rsl-fasta" className="text-base font-bold text-[var(--ink)]">
+                  Protein sequences in FASTA format
+                </label>
+                <div className="flex items-center gap-4 text-sm">
+                  {sequenceCount > 0 && (
+                    <span className="font-mono font-semibold text-[var(--cobalt)]">
+                      {sequenceCount} sequence{sequenceCount === 1 ? '' : 's'} ready
+                    </span>
+                  )}
                   <button
                     type="button"
-                    onClick={handleFetchAccessions}
-                    disabled={fetchingAcc}
-                    className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-[#b9c9d5] bg-white px-4 py-2 text-xs font-bold text-[#234b6b] transition hover:border-[#234b6b] disabled:opacity-50"
+                    onClick={loadDemoFasta}
+                    className="font-bold text-[var(--accent)] hover:underline"
                   >
-                    {fetchingAcc ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Database className="h-3.5 w-3.5" />}
-                    {fetchingAcc ? 'Fetching…' : 'Fetch & preview'}
+                    Load sample (RAG1, RBL, PSBA)
                   </button>
-                </div>
-              </div>
-            )}
-
-            {inputMode === 'upload' && (
-              <div className="space-y-3" role="tabpanel">
-                <div>
-                  <p className="text-sm font-bold text-slate-800">FASTA or accession-list file</p>
-                  <p className="mt-1 text-xs text-slate-500">Accepted formats: .fasta, .fa, .txt, .csv, and .tsv.</p>
-                </div>
-                <div className="relative cursor-pointer rounded-2xl border-2 border-dashed border-[#C9D5D8] bg-[#FCFAF4] p-8 text-center transition hover:border-[#234b6b] hover:bg-[#F1F5F5]">
-                  <input type="file" accept=".fasta,.fa,.txt,.csv,.tsv" onChange={handleFileUpload} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
-                  <Upload className="mx-auto h-7 w-7 text-[#234b6b]" />
-                  <p className="mt-3 text-sm font-bold text-slate-800">Choose a file or drop it here</p>
-                  <p className="mt-1 text-xs text-slate-500">{fileName || 'FASTA sequences and accession lists are supported'}</p>
-                </div>
-              </div>
-            )}
-
-            {inputMode === 'paste' && (
-              <div className="space-y-3" role="tabpanel">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <label htmlFor="rsl-fasta" className="text-sm font-bold text-slate-800">FASTA sequence</label>
-                    <p className="mt-1 text-xs text-slate-500">Up to 10,000 sequences; each header must begin with &gt;.</p>
-                  </div>
-                  <button type="button" onClick={() => setTextareaSeq(DEMO_FASTA)} className="shrink-0 text-xs font-bold text-[#234b6b] hover:underline">Load demo</button>
-                </div>
-                <textarea id="rsl-fasta" rows={12} value={textareaSeq} onChange={(e) => setTextareaSeq(e.target.value)} placeholder=">protein_id&#10;MALQVESTF..." className="form-input-rslpred min-h-[20rem] w-full resize-y bg-white p-4 font-mono text-xs leading-6" />
-              </div>
-            )}
-
-            {textareaSeq && inputMode !== 'paste' && (
-              <div className="overflow-hidden rounded-2xl border border-[#D9E4E7] bg-white">
-                <div className="flex items-center justify-between border-b border-[#DDE7EA] bg-[#F1F5F5] px-4 py-3">
-                  <span className="flex items-center gap-2 text-xs font-bold text-[#234b6b]"><CheckCircle2 className="h-4 w-4" /> {sequenceCount} sequence{sequenceCount === 1 ? '' : 's'} ready</span>
-                  <button type="button" onClick={() => setTextareaSeq('')} className="text-[11px] font-bold text-slate-500 hover:text-slate-800">Clear preview</button>
-                </div>
-                <textarea rows={7} value={textareaSeq} onChange={(e) => setTextareaSeq(e.target.value)} className="w-full resize-y border-0 bg-slate-950 p-4 font-mono text-xs leading-6 text-slate-100 outline-none" aria-label="Fetched FASTA preview" />
-              </div>
-            )}
-              <div className="mt-5 flex flex-col gap-3 border-l-2 border-[#466b86] bg-[#f4f7f9] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-xs leading-5 text-[#536470]"><strong className="text-[#263642]">Working with a large dataset?</strong> Use the standalone RSLpred-2.0 package for local, scripted, and repeated analyses.</p>
-                <Link href="/download" className="inline-flex shrink-0 items-center gap-1.5 text-xs font-bold text-[#234b6b] hover:underline">View standalone tool <ExternalLink className="h-3.5 w-3.5" /></Link>
-              </div>
-            </div>
-            </div>
-          </section>
-
-          <section className="border-t border-[#d8e0e6] bg-[#fbfcfd] p-6 sm:p-8 lg:p-10" aria-labelledby="options-heading">
-            <div className="space-y-6">
-              <div className="flex items-start justify-between border-b border-[#d1dbe2] pb-5">
-                <div>
-                  <p className="text-[10px] font-black uppercase tracking-[0.18em] text-[#8a6a3c]">Step 3</p>
-                  <h2 id="options-heading" className="mt-1 text-2xl font-semibold text-[#1e2a33]">Choose the prediction level</h2>
-                </div>
-              </div>
-
-              {/* Level Selection Cards */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-sm text-slate-800 flex items-center gap-1.5">
-                    <Layers className="w-4 h-4 text-[#8a6a3c]" />
-                    <span>Select prediction depth</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowLevelModal(true)}
-                    className="text-slate-500 hover:text-slate-900 transition-colors"
-                  >
-                    <Info className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className={`flex cursor-pointer items-center space-x-3 rounded-xl border p-4 transition-all ${
-                    predictionLevel === 'level1' ? 'border-[#466b86] bg-[#edf3f6]' : 'border-[#d1dbe2] bg-white hover:border-[#aebfcc]'
-                  }`}>
-                    <input
-                      type="radio"
-                      name="predictionLevel"
-                      checked={predictionLevel === 'level1'}
-                      onChange={() => setPredictionLevel('level1')}
-                      className="h-4 w-4 text-[#234b6b] focus:ring-[#234b6b]"
-                    />
-                    <div>
-                      <div className="font-bold text-sm text-slate-900">Level I: Single vs Dual</div>
-                      <div className="text-[11px] text-slate-500">Classifies query sequences into single or dual organelle localization</div>
-                    </div>
-                  </label>
-
-                  <label className={`flex cursor-pointer items-center space-x-3 rounded-xl border p-4 transition-all ${
-                    predictionLevel === 'level2' ? 'border-[#466b86] bg-[#edf3f6]' : 'border-[#d1dbe2] bg-white hover:border-[#aebfcc]'
-                  }`}>
-                    <input
-                      type="radio"
-                      name="predictionLevel"
-                      checked={predictionLevel === 'level2'}
-                      onChange={() => setPredictionLevel('level2')}
-                      className="h-4 w-4 text-[#234b6b] focus:ring-[#234b6b]"
-                    />
-                    <div>
-                      <div className="font-bold text-sm text-slate-900">Level II: Single 10-Class</div>
-                      <div className="text-[11px] text-slate-500">10 Organelles: Vacuole, Cytoplasm, Peroxisome, Golgi, ER, Membrane, etc.</div>
-                    </div>
-                  </label>
-
-                  <label className={`flex cursor-pointer items-center space-x-3 rounded-xl border p-4 transition-all ${
-                    predictionLevel === 'level3' ? 'border-[#466b86] bg-[#edf3f6]' : 'border-[#d1dbe2] bg-white hover:border-[#aebfcc]'
-                  }`}>
-                    <input
-                      type="radio"
-                      name="predictionLevel"
-                      checked={predictionLevel === 'level3'}
-                      onChange={() => setPredictionLevel('level3')}
-                      className="h-4 w-4 text-[#234b6b] focus:ring-[#234b6b]"
-                    />
-                    <div>
-                      <div className="font-bold text-sm text-slate-900">Level III: Dual 6-Class</div>
-                      <div className="text-[11px] text-slate-500">6 Organelle Pairs: Plastid & Mitochondria, Nucleus & Cytoplasm, etc.</div>
-                    </div>
-                  </label>
-
-                  <label className={`flex cursor-pointer items-center space-x-3 rounded-xl border p-4 transition-all ${
-                    predictionLevel === 'level4' ? 'border-[#466b86] bg-[#edf3f6]' : 'border-[#d1dbe2] bg-white hover:border-[#aebfcc]'
-                  }`}>
-                    <input
-                      type="radio"
-                      name="predictionLevel"
-                      checked={predictionLevel === 'level4'}
-                      onChange={() => setPredictionLevel('level4')}
-                      className="h-4 w-4 text-[#234b6b] focus:ring-[#234b6b]"
-                    />
-                    <div>
-                      <div className="font-bold text-sm text-slate-900">Level IV: Membrane Topology</div>
-                      <div className="text-[11px] text-slate-500">Classifies membrane proteins into Single-Pass or Multi-Pass</div>
-                    </div>
-                  </label>
-                </div>
-              </div>
-
-              <div className="my-3 border-t border-[#d8e0e6]" />
-
-              {/* Strategy Model Selection Cards */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-sm text-slate-800 flex items-center gap-1.5">
-                    <Zap className="w-4 h-4 text-amber-500" />
-                    <span>Select Model Strategy</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowStrategyModal(true)}
-                    className="text-slate-500 hover:text-slate-900 transition-colors"
-                  >
-                    <Info className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-2 gap-px border border-[#d1dbe2] bg-[#d1dbe2]">
-                  <label className={`flex cursor-pointer flex-col justify-between space-y-1 p-3 transition-all ${
-                    predMethod === 'fast' ? 'bg-[#edf3f6]' : 'bg-white hover:bg-[#f4f7f9]'
-                  }`}>
-                    <div className="flex items-center justify-between">
-                      <span className="font-extrabold text-sm text-slate-900">Fast</span>
-                      <input
-                        type="radio"
-                        name="predMethod"
-                        value="fast"
-                        checked={predMethod === 'fast'}
-                        onChange={() => setPredMethod('fast')}
-                        className="w-3.5 h-3.5 text-[#234b6b] focus:ring-[#234b6b]"
-                      />
-                    </div>
-                    <span className="text-[11px] text-slate-600">DPCP Feature Vector. Fast speed.</span>
-                  </label>
-
-                  <label className={`flex cursor-pointer flex-col justify-between space-y-1 p-3 transition-all ${
-                    predMethod === 'sensitive' ? 'bg-[#efece5]' : 'bg-white hover:bg-[#f4f7f9]'
-                  }`}>
-                    <div className="flex items-center justify-between">
-                      <span className="font-extrabold text-sm text-slate-900">Sensitive</span>
-                      <input
-                        type="radio"
-                        name="predMethod"
-                        value="sensitive"
-                        checked={predMethod === 'sensitive'}
-                        onChange={() => setPredMethod('sensitive')}
-                        className="w-3.5 h-3.5 text-[#8a6a3c] focus:ring-[#8a6a3c]"
-                      />
-                    </div>
-                    <span className="text-[11px] text-slate-600">TPC Feature Vector. Highest accuracy.</span>
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            {/* Action Buttons */}
-            <div className="mt-8 space-y-4 border-t border-[#c3cfd8] pt-7">
-              <div><p className="text-[10px] font-black uppercase tracking-[0.18em] text-[#8a6a3c]">Step 4</p><h3 className="mt-1 text-xl font-semibold text-[#1e2a33]">Verify and submit</h3><p className="mt-1 text-xs leading-5 text-[#667581]">Your private results page opens automatically when processing is complete.</p></div>
-              <TurnstileWidget siteKey={TURNSTILE_SITE_KEY} onToken={setTurnstileToken} resetKey={turnstileResetKey} />
-              {submitting && (
-                <div className="rounded-xl border border-[#C4D8DE] bg-[#EEF4F5] p-3" role="status" aria-live="polite">
-                  <div className="flex items-center gap-2 text-sm font-bold text-[#234b6b]"><Loader2 className="h-4 w-4 animate-spin" /> Prediction in progress</div>
-                  <p className="mt-1 pl-6 text-[11px] leading-5 text-slate-600">{jobStatusText} You may keep this page open; status checks use short requests.</p>
-                  {jobReceipt && (
-                    <div className="mt-3 rounded-lg border border-[#D4E0E3] bg-white p-3">
-                      <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.14em] text-[#234b6b]"><Bookmark className="h-3.5 w-3.5" /> Save your results link</div>
-                      <p className="mt-1 font-mono text-[11px] font-bold text-[#1e2a33]">{jobReceipt.jobId}</p>
-                      <div className="mt-2 flex gap-2">
-                        <input readOnly value={jobReceipt.url} aria-label="Bookmarkable results URL" className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 font-mono text-[10px] text-slate-600" />
-                        <button type="button" onClick={() => void navigator.clipboard.writeText(jobReceipt.url).then(() => { setLinkCopied(true); window.setTimeout(() => setLinkCopied(false), 1800); })} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#1e2a33] px-3 py-2 text-[11px] font-bold text-white">{linkCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{linkCopied ? 'Copied' : 'Copy'}</button>
-                      </div>
-                      <p className="mt-2 text-[10px] leading-4 text-slate-500">Keep this private link. It remains available for 30 days.</p>
-                    </div>
+                  {textareaSeq && (
+                    <button
+                      type="button"
+                      onClick={() => setTextareaSeq('')}
+                      className="font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                    >
+                      Clear
+                    </button>
                   )}
                 </div>
-              )}
-              <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={handleReset}
-                className="inline-flex items-center justify-center gap-2 px-3 py-3 text-xs font-bold text-slate-500 transition hover:bg-white hover:text-slate-800"
-              >
-                <RefreshCw className="w-4 h-4" />
-                <span>Reset All</span>
-              </button>
+              </div>
+              <p id="rsl-fasta-hint" className="text-sm text-[var(--muted)]">
+                Each protein must begin with a <code>&gt;</code> header line followed by single-letter
+                amino-acid residues. Nucleotide sequences are not accepted.
+              </p>
+              <textarea
+                id="rsl-fasta"
+                name="sequence"
+                rows={11}
+                value={textareaSeq}
+                onChange={(e) => {
+                  setTextareaSeq(e.target.value);
+                  if (errorText) setErrorText('');
+                }}
+                aria-describedby="rsl-fasta-hint"
+                spellCheck={false}
+                autoCapitalize="none"
+                autoCorrect="off"
+                placeholder={'>sp|Q01883|RAG1_ORYSJ\nMASNKVVFSVLLLVVLSVLAAAMATMADHHQVYSPGEQCR...'}
+                className="sci-input w-full resize-y font-mono text-sm leading-6"
+              />
+            </div>
+          )}
 
-              <button
-                type="button"
-                onClick={handleRunPrediction}
-                disabled={submitting}
-                className="inline-flex flex-1 items-center justify-center gap-2 bg-[#234b6b] px-5 py-3.5 text-sm font-bold text-white transition hover:bg-[#18384f] disabled:opacity-50"
+          {inputMode === 'upload' && (
+            <div className="space-y-3 pt-1" role="tabpanel">
+              <div>
+                <label htmlFor="rsl-file" className="block text-base font-bold text-[var(--ink)]">
+                  Upload FASTA or accession list file
+                </label>
+                <p className="mt-1 text-sm text-[var(--muted)]">
+                  Supported formats: <code>.fasta</code>, <code>.fa</code>, <code>.txt</code>,{' '}
+                  <code>.csv</code>, and <code>.tsv</code>.
+                </p>
+              </div>
+              <label
+                htmlFor="rsl-file"
+                className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-[var(--line-strong)] bg-white px-6 py-11 text-center transition hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
               >
-                {submitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Monitoring job…</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-4 h-4 fill-white" />
-                    <span>Run Prediction</span>
-                  </>
-                )}
-              </button>
+                <input
+                  id="rsl-file"
+                  name="sequenceFile"
+                  type="file"
+                  accept=".fasta,.fa,.txt,.csv,.tsv"
+                  onChange={handleFileUpload}
+                  className="sr-only"
+                />
+                <Upload className="h-7 w-7 text-[var(--accent)]" aria-hidden="true" />
+                <span className="mt-3 text-base font-bold text-[var(--ink)]">
+                  {fileName ? `Selected: ${fileName}` : 'Choose a FASTA or accession file'}
+                </span>
+                <span className="mt-1 text-sm text-[var(--muted)]">
+                  Click to select from disk (max 1 MB)
+                </span>
+              </label>
+            </div>
+          )}
+
+          {inputMode === 'accession' && (
+            <div className="space-y-4 pt-1" role="tabpanel">
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--line-strong)] bg-white px-4 py-3">
+                <fieldset className="flex flex-wrap items-center gap-5">
+                  <legend className="sr-only">Source protein database</legend>
+                  <span className="text-sm font-bold text-[var(--ink-secondary)]">
+                    Source Database:
+                  </span>
+                  {(['uniprot', 'ncbi'] as const).map((db) => (
+                    <label
+                      key={db}
+                      className="inline-flex cursor-pointer items-center gap-2 text-[15px] font-bold text-[var(--ink)]"
+                    >
+                      <input
+                        type="radio"
+                        name="accDatabase"
+                        value={db}
+                        checked={accType === db}
+                        onChange={() => setAccType(db)}
+                        className="h-4 w-4 accent-[var(--accent)]"
+                      />
+                      <span>{db === 'uniprot' ? 'UniProtKB' : 'NCBI Protein'}</span>
+                    </label>
+                  ))}
+                </fieldset>
+
+                <button
+                  type="button"
+                  onClick={loadDemoAccession}
+                  className="text-sm font-bold text-[var(--accent)] hover:underline"
+                >
+                  Load 3 Rice UniProt IDs (Q01883, P0C510, P0C432)
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="rsl-accessions" className="block text-base font-bold text-[var(--ink)]">
+                  Accession identifiers (up to 50)
+                </label>
+                <p id="rsl-acc-hint" className="text-sm text-[var(--muted)]">
+                  Separate multiple IDs with newlines, commas, or spaces. Sequences are fetched
+                  automatically when submitting, or preview them below.
+                </p>
+                <textarea
+                  id="rsl-accessions"
+                  name="accessions"
+                  rows={4}
+                  value={accession}
+                  onChange={(e) => {
+                    setAccession(e.target.value);
+                    setTextareaSeq('');
+                    if (errorText) setErrorText('');
+                  }}
+                  aria-describedby="rsl-acc-hint"
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  placeholder={'Q01883\nP0C510\nP0C432'}
+                  className="sci-input w-full resize-y font-mono text-sm leading-6"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="text-sm text-[var(--muted)]">
+                  Optional sequence retrieval check before starting the job
+                </span>
+                <button
+                  type="button"
+                  onClick={handleFetchAccessions}
+                  disabled={fetchingAcc}
+                  className="btn-outline py-2 px-4 text-sm"
+                >
+                  {fetchingAcc ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Database className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>{fetchingAcc ? 'Retrieving FASTA…' : 'Fetch & Preview FASTA'}</span>
+                </button>
               </div>
             </div>
-          </section>
-        </div>
+          )}
+
+          {textareaSeq && inputMode !== 'paste' && (
+            <div className="space-y-2 border-t border-[var(--line)] pt-4">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-2 text-sm font-bold text-[var(--cobalt)]">
+                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    {sequenceCount} FASTA sequence{sequenceCount === 1 ? '' : 's'} ready for
+                    submission
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTextareaSeq('')}
+                  className="text-sm font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+                >
+                  Clear preview
+                </button>
+              </div>
+              <textarea
+                rows={6}
+                value={textareaSeq}
+                onChange={(e) => setTextareaSeq(e.target.value)}
+                aria-label="Fetched FASTA preview"
+                spellCheck={false}
+                className="sci-input w-full resize-y bg-white font-mono text-sm leading-6"
+              />
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line-strong)] bg-[var(--cobalt-soft)] px-4 py-3 text-sm text-[var(--ink-secondary)]">
+            <span>
+              Screening whole-genome rice assemblies (&gt;10,000 proteins)? Run the standalone CLI
+              locally.
+            </span>
+            <Link href="/download" className="font-bold text-[var(--cobalt)] hover:underline">
+              Download CLI Package →
+            </Link>
+          </div>
+        </section>
+
+        {/* Step 02: Classification Depth & Feature Descriptor */}
+        <section aria-labelledby="step2-heading" className="space-y-6">
+          <div className="flex items-baseline gap-3 border-b border-[var(--line-strong)] pb-3.5">
+            <span className="font-mono text-base font-bold text-[var(--accent)]">02</span>
+            <h2 id="step2-heading" className="text-xl font-bold text-[var(--ink)]">
+              Classification depth &amp; prediction strategy
+            </h2>
+          </div>
+
+          <div className="grid gap-8 lg:grid-cols-[1.3fr_0.9fr]">
+            {/* Cumulative Hierarchy Depth */}
+            <fieldset className="space-y-3">
+              <legend className="sr-only">Cumulative localization tier</legend>
+              <div className="flex items-center justify-between">
+                <span aria-hidden="true" className="text-base font-bold text-[var(--ink)]">
+                  Cumulative localization tier
+                </span>
+                <button
+                  type="button"
+                  onClick={() => levelDialogRef.current?.showModal()}
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--accent)] hover:underline"
+                >
+                  <HelpCircle className="h-4 w-4" aria-hidden="true" />
+                  <span>About levels</span>
+                </button>
+              </div>
+
+              <div className="divide-y divide-[var(--line)] overflow-hidden rounded-xl border border-[var(--line-strong)] bg-white">
+                {LEVEL_OPTIONS.map((opt) => {
+                  const active = predictionLevel === opt.value;
+                  return (
+                    <label
+                      key={opt.value}
+                      className={`flex cursor-pointer items-start gap-3.5 px-4 py-4 transition ${
+                        active ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--surface-subtle)]'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="predictionLevel"
+                        value={opt.value}
+                        checked={active}
+                        onChange={() => setPredictionLevel(opt.value)}
+                        className="mt-1 h-4.5 w-4.5 shrink-0 accent-[var(--accent)]"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[15px] font-bold text-[var(--ink)] sm:text-base">
+                            {opt.title}
+                          </span>
+                          <span className="rounded bg-[var(--surface-subtle)] px-2 py-0.5 font-mono text-xs font-bold uppercase text-[var(--accent)]">
+                            {opt.scopeBadge}
+                          </span>
+                        </span>
+                        <span className="mt-1 block text-sm leading-relaxed text-[var(--muted)]">
+                          {opt.description}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* Fast vs Sensitive Feature Strategy */}
+            <fieldset className="space-y-3">
+              <legend className="sr-only">Prediction strategy</legend>
+              <div className="flex items-center justify-between">
+                <span aria-hidden="true" className="text-base font-bold text-[var(--ink)]">
+                  Prediction strategy
+                </span>
+                <button
+                  type="button"
+                  onClick={() => strategyDialogRef.current?.showModal()}
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--accent)] hover:underline"
+                >
+                  <HelpCircle className="h-4 w-4" aria-hidden="true" />
+                  <span>About strategies</span>
+                </button>
+              </div>
+
+              <div className="divide-y divide-[var(--line)] overflow-hidden rounded-xl border border-[var(--line-strong)] bg-white">
+                <label
+                  className={`flex cursor-pointer items-start gap-3.5 px-4 py-4 transition ${
+                    predMethod === 'fast'
+                      ? 'bg-[var(--accent-soft)]'
+                      : 'hover:bg-[var(--surface-subtle)]'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="predMethod"
+                    value="fast"
+                    checked={predMethod === 'fast'}
+                    onChange={() => setPredMethod('fast')}
+                    className="mt-1 h-4.5 w-4.5 shrink-0 accent-[var(--accent)]"
+                  />
+                  <span>
+                    <span className="block text-[15px] font-bold text-[var(--ink)] sm:text-base">
+                      Fast · DPCP Vector (400 features)
+                    </span>
+                    <span className="mt-1 block text-sm leading-relaxed text-[var(--muted)]">
+                      Dipeptide composition encoding for rapid large-batch rice proteome annotation.
+                    </span>
+                  </span>
+                </label>
+
+                <label
+                  className={`flex cursor-pointer items-start gap-3.5 px-4 py-4 transition ${
+                    predMethod === 'sensitive'
+                      ? 'bg-[var(--accent-soft)]'
+                      : 'hover:bg-[var(--surface-subtle)]'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="predMethod"
+                    value="sensitive"
+                    checked={predMethod === 'sensitive'}
+                    onChange={() => setPredMethod('sensitive')}
+                    className="mt-1 h-4.5 w-4.5 shrink-0 accent-[var(--accent)]"
+                  />
+                  <span>
+                    <span className="block text-[15px] font-bold text-[var(--ink)] sm:text-base">
+                      Sensitive · TPC Vector (8,000 features)
+                    </span>
+                    <span className="mt-1 block text-sm leading-relaxed text-[var(--muted)]">
+                      Tripeptide composition encoding for maximum localization sensitivity.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
+          </div>
+        </section>
+
+        {/* Step 03: Verification & Launch */}
+        <section aria-labelledby="step3-heading" className="space-y-5 border-t border-[var(--line-strong)] pt-6">
+          <div className="flex items-baseline gap-3">
+            <span className="font-mono text-base font-bold text-[var(--accent)]">03</span>
+            <h2 id="step3-heading" className="text-xl font-bold text-[var(--ink)]">
+              Verification &amp; execution
+            </h2>
+          </div>
+
+          <TurnstileWidget
+            siteKey={TURNSTILE_SITE_KEY}
+            onToken={setTurnstileToken}
+            onRequirementChange={setTurnstileRequired}
+            resetKey={turnstileResetKey}
+          />
+
+          {errorText && (
+            <div
+              ref={errorAlertRef}
+              tabIndex={-1}
+              role="alert"
+              aria-live="assertive"
+              className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-[var(--danger-soft)] px-4 py-3.5 text-sm text-[var(--danger)]"
+            >
+              <AlertCircle className="mt-0.5 h-4.5 w-4.5 shrink-0" aria-hidden="true" />
+              <span>{errorText}</span>
+            </div>
+          )}
+
+          {submitting && (
+            <div
+              className="space-y-3 rounded-xl border border-[var(--line-strong)] bg-white px-5 py-4"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="flex items-center gap-2.5 text-sm font-bold text-[var(--accent)]">
+                <Loader2 className="h-4.5 w-4.5 animate-spin" aria-hidden="true" />
+                <span>{jobStatusText}</span>
+              </div>
+              <p className="text-sm leading-6 text-[var(--muted)]">
+                Status is polled automatically every 3 seconds; your browser navigates to the
+                Results report upon completion.
+              </p>
+              {jobReceipt && (
+                <div className="space-y-2 border-t border-[var(--line)] pt-3">
+                  <div className="flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-[var(--cobalt)]">
+                    <Bookmark className="h-4 w-4" aria-hidden="true" />
+                    <span>Private 30-Day Results Link ({jobReceipt.jobId})</span>
+                  </div>
+                  <div className="flex gap-2.5">
+                    <input
+                      readOnly
+                      value={jobReceipt.url}
+                      aria-label="Bookmarkable results URL"
+                      className="sci-input min-w-0 flex-1 py-2 px-3 font-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void navigator.clipboard.writeText(jobReceipt.url).then(() => {
+                          setLinkCopied(true);
+                          window.setTimeout(() => setLinkCopied(false), 1800);
+                        })
+                      }
+                      className="btn-outline py-2 px-3.5 text-sm"
+                    >
+                      {linkCopied ? (
+                        <Check className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+                      ) : (
+                        <Copy className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      <span>{linkCopied ? 'Copied' : 'Copy Link'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3.5">
+            <button type="submit" disabled={submitting} className="btn-primary py-3.5 px-7 text-base">
+              {submitting ? (
+                <>
+                  <Loader2 className="h-4.5 w-4.5 animate-spin" aria-hidden="true" />
+                  <span>Monitoring Analysis…</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-4.5 w-4.5 fill-current" aria-hidden="true" />
+                  <span>Run Rice Localization Prediction</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleReset}
+              disabled={submitting}
+              className="btn-outline py-3.5 px-5 text-sm"
+            >
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              <span>Reset Form</span>
+            </button>
+          </div>
+        </section>
       </form>
 
-      <section className="border-y border-[#c4ccc5] py-6" aria-labelledby="prediction-citation-title">
-        <div className="grid gap-4 md:grid-cols-[190px_1fr] md:items-start">
-          <div className="flex items-center gap-3">
-            <span className="grid h-9 w-9 shrink-0 place-items-center bg-[#e9eff3] text-[#234b6b]">
-              <BookOpen className="h-4 w-4" />
-            </span>
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#234b6b]">Publication</p>
-              <h2 id="prediction-citation-title" className="mt-0.5 text-sm font-bold text-[#1e2a33]">Please cite RSLpred2</h2>
-            </div>
-          </div>
-          <div className="border-t border-[#d8e0e6] pt-4 md:border-l md:border-t-0 md:pl-5 md:pt-0">
-            <cite className="block not-italic text-xs font-semibold leading-5 text-slate-700">
-              Duhan, N., &amp; Kaundal, R. (2025). RSLpred2: An Integrated Web Server for the Annotation of Rice Proteome Subcellular Localization Using Deep Learning. <em>Rice, 18</em>, 58.
-            </cite>
-            <a
-              href="https://doi.org/10.1186/s12284-025-00767-7"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-[#234b6b] hover:underline"
-            >
-              DOI: 10.1186/s12284-025-00767-7 <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          </div>
-        </div>
+      {/* Compact Reference Line */}
+      <section
+        aria-labelledby="rsl-pred-citation"
+        className="border-t border-[var(--line-strong)] pt-6 text-sm text-[var(--ink-secondary)]"
+      >
+        <span id="rsl-pred-citation" className="font-bold text-[var(--ink)]">
+          Citation:{' '}
+        </span>
+        Duhan, N., &amp; Kaundal, R. (2025). RSLpred2: An Integrated Web Server for the Annotation
+        of Rice Proteome Subcellular Localization Using Deep Learning. <em>Rice</em>, 18, 58.{' '}
+        <a
+          href="https://doi.org/10.1186/s12284-025-00767-7"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 font-bold text-[var(--accent)] hover:underline"
+        >
+          <span>DOI: 10.1186/s12284-025-00767-7</span>
+          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+        </a>
       </section>
 
-      {/* Level Info Modal */}
-      {showLevelModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="font-bold text-lg text-slate-900">About prediction levels</h3>
-              <button onClick={() => setShowLevelModal(false)} className="text-slate-500 hover:text-slate-800">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="space-y-3 text-xs text-slate-700 leading-relaxed max-h-96 overflow-y-auto">
-              <p><strong>Level I:</strong> First level where a query sequence is predicted as single localization or dual localization.</p>
-              <hr />
-              <p><strong>Level II:</strong> Classifies single localization into 10 classes: Vacuole, Cytoplasm, Peroxisome, Golgi, Endoplasmic, Membrane, Secreted, Cell, Mitochondria, Plastid.</p>
-              <hr />
-              <p><strong>Level III:</strong> Classifies dual localization into 6 classes: Plastid & Mitochondria, Nucleus & Cytoplasm, Cytoplasm & Membrane, ER & Membrane, Golgi & Membrane, Membrane & Mitochondria.</p>
-              <hr />
-              <p><strong>Level IV:</strong> Classifies Membrane predicted in Level I into single-pass or multi-pass.</p>
-            </div>
-            <div className="pt-2 text-right">
-              <button
-                onClick={() => setShowLevelModal(false)}
-                className="btn-primary-rslpred px-5 py-2 text-xs"
-              >
-                Close
-              </button>
-            </div>
+      {/* Native Modal Dialog 1: Prediction Levels */}
+      <dialog
+        ref={levelDialogRef}
+        closedby="any"
+        aria-labelledby="rsl-level-dialog-title"
+        className="sci-dialog"
+      >
+        <div className="space-y-4 p-6">
+          <div className="border-b border-[var(--line)] pb-3">
+            <p className="sci-kicker">RSLpred-2.0 Classification Depth</p>
+            <h1 id="rsl-level-dialog-title" className="mt-1 text-xl font-bold text-[var(--ink)]">
+              Four-level rice subcellular localization hierarchy
+            </h1>
           </div>
+          <div className="space-y-3 text-sm leading-6 text-[var(--ink-secondary)]">
+            <p>
+              <strong className="text-[var(--ink)]">Level I:</strong> Primary binary classification
+              routing each query protein into single-compartment or dual-compartment localization.
+            </p>
+            <p>
+              <strong className="text-[var(--ink)]">Level II (10 Single Classes):</strong> Assigns
+              single-localized rice proteins into Vacuole, Cytoplasm, Peroxisome, Golgi, Endoplasmic
+              Reticulum, Membrane, Secreted, Cell Wall/Cell, Mitochondria, or Plastid.
+            </p>
+            <p>
+              <strong className="text-[var(--ink)]">Level III (6 Dual Pairs):</strong> Resolves
+              dual-localized rice proteins into Plastid &amp; Mitochondria, Nucleus &amp; Cytoplasm,
+              Cytoplasm &amp; Membrane, ER &amp; Membrane, Golgi &amp; Membrane, or Membrane &amp;
+              Mitochondria.
+            </p>
+            <p>
+              <strong className="text-[var(--ink)]">Level IV (Membrane Topology):</strong>{' '}
+              Sub-classifies predicted membrane proteins into Single-Pass or Multi-Pass
+              transmembrane architecture.
+            </p>
+          </div>
+          <form method="dialog" className="border-t border-[var(--line)] pt-3 text-right">
+            <button type="submit" autoFocus className="btn-primary py-2 px-5 text-sm">
+              Close
+            </button>
+          </form>
         </div>
-      )}
+      </dialog>
 
-      {/* Strategy Info Modal */}
-      {showStrategyModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="font-bold text-lg text-slate-900">About model strategies</h3>
-              <button onClick={() => setShowStrategyModal(false)} className="text-slate-500 hover:text-slate-800">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="space-y-3 text-xs text-slate-700 leading-relaxed">
-              <p>There are two prediction strategies available in RSLpred-2.0 [Fast, Sensitive]:</p>
-              <ul className="list-disc pl-5 space-y-2">
-                <li>The <strong>Fast</strong> approach model provides a fast prediction using Dipeptide Amino Acid Composition (DPCP). Useful for annotating a huge number of proteins.</li>
-                <li>The <strong>Sensitive</strong> approach model provides a more sensitive prediction using Tripeptide Amino Acid Composition (TPC) at the cost of longer computation time. Useful for annotating a small number of proteins with high-quality prediction.</li>
-              </ul>
-            </div>
-            <div className="pt-2 text-right">
-              <button
-                onClick={() => setShowStrategyModal(false)}
-                className="btn-primary-rslpred px-5 py-2 text-xs"
-              >
-                Close
-              </button>
-            </div>
+      {/* Native Modal Dialog 2: Model Strategies */}
+      <dialog
+        ref={strategyDialogRef}
+        closedby="any"
+        aria-labelledby="rsl-strategy-dialog-title"
+        className="sci-dialog"
+      >
+        <div className="space-y-4 p-6">
+          <div className="border-b border-[var(--line)] pb-3">
+            <p className="sci-kicker">Prediction Strategy</p>
+            <h1 id="rsl-strategy-dialog-title" className="mt-1 text-xl font-bold text-[var(--ink)]">
+              Fast (DPCP) vs. Sensitive (TPC) strategies
+            </h1>
           </div>
-        </div>
-      )}
-
-      {/* Error Modal */}
-      {errorModalText && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b pb-3 text-red-600 font-bold text-lg">
-              <h3>Prediction could not be submitted</h3>
-              <button onClick={() => setErrorModalText('')} className="text-slate-500 hover:text-slate-800">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <p className="text-xs text-slate-700">{errorModalText}</p>
-            <div className="pt-2 text-right">
-              <button
-                onClick={() => setErrorModalText('')}
-                className="px-5 py-2 bg-red-600 text-white rounded-xl text-xs font-semibold hover:bg-red-700 transition-colors"
-              >
-                Close
-              </button>
-            </div>
+          <div className="space-y-3 text-sm leading-6 text-[var(--ink-secondary)]">
+            <p>
+              <strong className="text-[var(--ink)]">Fast Strategy (DPCP · 400 features):</strong>{' '}
+              Uses Dipeptide Amino-Acid Composition descriptors for rapid turnaround across large
+              sets of <em>Oryza sativa</em> protein sequences.
+            </p>
+            <p>
+              <strong className="text-[var(--ink)]">
+                Sensitive Strategy (TPC · 8,000 features):
+              </strong>{' '}
+              Uses Tripeptide Amino-Acid Composition descriptors for maximum sensitivity on smaller
+              candidate lists at slightly longer runtime.
+            </p>
           </div>
+          <form method="dialog" className="border-t border-[var(--line)] pt-3 text-right">
+            <button type="submit" autoFocus className="btn-primary py-2 px-5 text-sm">
+              Close
+            </button>
+          </form>
         </div>
-      )}
+      </dialog>
     </div>
   );
 }
